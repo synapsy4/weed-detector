@@ -5,7 +5,7 @@ data:
   val_split: 0.15
 
 model:
-  model_name: modelv0
+  model_name: modelv1
   pretrained_weights: yolov8n.pt
   imgsz: 64
 
@@ -21,6 +21,7 @@ paths:
   yolo_yaml_path: configs/yolo.yaml
   models_pretrained_dir: models/pretrained
   models_trained_dir: models/trained
+  
 registry:
   model_name: weed-detector
   metric: weed_recall

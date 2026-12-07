@@ -1,0 +1,11 @@
+# tells Grafana to load every *.json in that folder and re-scan every 30 seconds
+apiVersion: 1
+
+providers:
+  - name: weed-detector
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

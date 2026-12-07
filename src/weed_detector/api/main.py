@@ -6,14 +6,22 @@ Creates the app, starts the model refresh loop in lifespan, and mounts routes.
 
 import asyncio
 import contextlib
+import time
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from starlette.responses import Response
 
 from weed_detector.api.model_provider import ModelProvider, run_refresh_loop
 from weed_detector.api.routes.admin import router as admin_router
-from weed_detector.api.routes.predict import router, update_model_metrics
+from weed_detector.api.routes.predict import (
+    HTTP_REQUEST_DURATION,
+    HTTP_REQUESTS_TOTAL,
+    router,
+    update_model_metrics,
+)
 from weed_detector.api.service import PredictionService
 from weed_detector.config import load_config
 from weed_detector.utils import get_env, get_logger, setup_logger
@@ -79,6 +87,34 @@ def create_app() -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+
+    @app.middleware("http")
+    async def prometheus_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """Record request count and latency per route template and status code."""
+        if request.url.path == "/metrics":
+            return await call_next(request)
+
+        start = time.perf_counter()
+        status_code = 500  # assume failure unless call_next succeeds
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            duration = time.perf_counter() - start
+            route = request.scope.get("route")
+            endpoint = getattr(route, "path", "unmatched")
+            HTTP_REQUESTS_TOTAL.labels(
+                method=request.method,
+                endpoint=endpoint,
+                status_code=str(status_code),
+            ).inc()
+            HTTP_REQUEST_DURATION.labels(
+                method=request.method, endpoint=endpoint
+            ).observe(duration)
 
     app.include_router(router, prefix="")
     app.include_router(admin_router)

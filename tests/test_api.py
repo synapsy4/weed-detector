@@ -290,3 +290,89 @@ def test_service_uses_image_size_of_served_model(sample_jpeg_bytes):
     assert mock_predict.call_args.kwargs["model"] is loaded.model
     assert response.model_version == "2"
     assert response.model_name == "weed-detector"
+
+
+# ---------------------------------------------------------------------------
+# HTTP metrics middleware
+# ---------------------------------------------------------------------------
+
+
+def _counter(endpoint: str, status_code: str, method: str = "GET") -> float:
+    """Current value of the request counter (0.0 if the series does not exist yet)."""
+    from prometheus_client import REGISTRY
+
+    value = REGISTRY.get_sample_value(
+        "weed_detector_http_requests_total",
+        {"method": method, "endpoint": endpoint, "status_code": status_code},
+    )
+    return value or 0.0
+
+
+def _duration_count(endpoint: str, method: str = "GET") -> float:
+    from prometheus_client import REGISTRY
+
+    value = REGISTRY.get_sample_value(
+        "weed_detector_http_request_duration_seconds_count",
+        {"method": method, "endpoint": endpoint},
+    )
+    return value or 0.0
+
+
+def test_http_metrics_count_requests(client, mock_service):
+    """A request increments the counter and observes the duration histogram."""
+    before = _counter("/health", "200")
+    before_duration = _duration_count("/health")
+
+    assert client.get("/health").status_code == 200
+
+    assert _counter("/health", "200") == before + 1
+    assert _duration_count("/health") == before_duration + 1
+
+
+def test_http_metrics_record_error_status(client, mock_service):
+    """Error responses are counted under their own status code."""
+    mock_service.loaded = None
+    before = _counter("/ready", "503")
+
+    assert client.get("/ready").status_code == 503
+
+    assert _counter("/ready", "503") == before + 1
+
+
+def test_http_metrics_use_route_template_for_unknown_paths(client):
+    """Unknown URLs share one label value, so scanners cannot create endless series."""
+    before = _counter("unmatched", "404")
+
+    assert client.get("/no/such/path-1").status_code == 404
+    assert client.get("/no/such/path-2").status_code == 404
+
+    assert _counter("unmatched", "404") == before + 2
+    assert _counter("/no/such/path-1", "404") == 0.0
+
+
+def test_http_metrics_do_not_track_metrics_endpoint(client):
+    """Prometheus scrapes of /metrics must not show up in the HTTP metrics."""
+    before = _counter("/metrics", "200")
+
+    assert client.get("/metrics").status_code == 200
+    assert client.get("/metrics").status_code == 200
+
+    assert _counter("/metrics", "200") == before
+    assert 'endpoint="/metrics"' not in client.get("/metrics").text
+
+
+def test_http_metrics_count_unhandled_exceptions_as_500(app, mock_service):
+    """If a handler raises, the request is still recorded (as a 500)."""
+    from fastapi.testclient import TestClient
+
+    @app.get("/boom")
+    async def boom():
+        raise RuntimeError("boom")
+
+    before = _counter("/boom", "500")
+
+    # raise_server_exceptions=False returns the 500 instead of re-raising in the test
+    failing_client = TestClient(app, raise_server_exceptions=False)
+    assert failing_client.get("/boom").status_code == 500
+
+    assert _counter("/boom", "500") == before + 1

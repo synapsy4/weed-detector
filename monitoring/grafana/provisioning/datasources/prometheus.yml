@@ -1,0 +1,10 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus          # fixed uid, so dashboard JSON can reference it
+    type: prometheus
+    access: proxy            # needed because prometheus:9090 only resolves inside the Docker network, not the local browser
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false          # changes must go through this file
