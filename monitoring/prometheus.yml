@@ -1,6 +1,7 @@
 global:
   scrape_interval: 15s # how often to scrape targets
-
+rule_files:
+  - /etc/prometheus/alerts.yml
 scrape_configs:
   # Prometheus scraping its own /metrics endpoint - useful to know if Prometheus itself is healthy
   - job_name: "prometheus"

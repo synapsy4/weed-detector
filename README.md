@@ -15,6 +15,7 @@ The repository combines:
 - MLflow-based tracking for experiment metadata, parameters, and metrics
 - an MLflow model registry with gated promotion (`production` / `fallback` aliases)
 - Docker-based runtime setup for local deployment
+- Prometheus metrics, Grafana dashboard and alert rules for monitoring the API
 
 ## Project structure
 
@@ -43,6 +44,12 @@ weed-detector/
 ├── models/
 │   ├── pretrained/
 │   └── trained/
+├── monitoring/
+│   ├── prometheus.yml
+│   ├── alerts.yml
+│   └── grafana/
+│       ├── provisioning/
+│       └── dashboards/
 ├── notebooks/
 ├── scripts/
 │   └── run.py
@@ -231,7 +238,7 @@ Endpoints:
 - `GET /health`: liveness, always 200; reports whether a model is loaded and which version
 - `GET /ready`: readiness, 200 only if a model is loaded, otherwise 503 with the reason
 - `POST /predict`: predictions; the response includes `model_name` and `model_version`
-- `GET /metrics`: Prometheus metrics, including `weed_detector_model_loaded` and `weed_detector_model_info`
+- `GET /metrics`: Prometheus metrics (see [Monitoring](#monitoring)); answers 404 through nginx and is only scraped inside the Docker network
 - `GET /docs`: interactive API docs
 - `POST /admin/reload`: re-check the registry immediately; requires the `X-Admin-Token` header and is disabled unless `ADMIN_TOKEN` is set (not exposed through nginx)
 
@@ -265,6 +272,32 @@ This starts the API and the reverse proxy. The API container reads its registry 
 
 - `http://localhost:8080/health`
 - `https://localhost:8443/health`
+
+The same `docker compose up` also starts Prometheus and Grafana, see [Monitoring](#monitoring).
+
+## Monitoring
+
+`docker compose up` starts a small monitoring stack next to the API:
+
+| Service | URL | Purpose |
+|---------|-----|---------|
+| Prometheus | `http://localhost:9090` | Scrapes `api:8000/metrics` every 15 s, evaluates the alert rules |
+| Grafana | `http://localhost:3000` | Provisioned data source and the `Weed Detector` dashboard |
+
+Both ports are bound to `127.0.0.1` only. Prometheus reaches the API directly inside the Docker network; `/metrics` is deliberately blocked at nginx (404 on ports 8080 and 8443).
+
+Setup: set `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` in `.env` (see `.env.example`). Compose refuses to start without the password.
+
+**Metrics** (defined in `api/routes/predict.py`, HTTP metrics recorded by the middleware in `api/main.py`; scrapes of `/metrics` itself are not counted):
+
+- `weed_detector_http_requests_total{method,endpoint,status_code}` and `weed_detector_http_request_duration_seconds{method,endpoint}`; `endpoint` is the route template, unknown URLs share the label `unmatched`
+- `weed_detector_predictions_total`, `weed_detector_prediction_class_total{class_name}`, `weed_detector_prediction_confidence`
+- `weed_detector_model_loaded` and `weed_detector_model_info{model_name,version,alias}`
+- default `process_*` metrics (memory, CPU) of the API process
+
+**Dashboard.** `monitoring/grafana/dashboards/weed-detector.json` is provisioned and read-only in the UI. To change it, edit the dashboard in Grafana, choose *Export -> Export as JSON* (leave "export for sharing externally" off), overwrite the file and keep its `uid`. Grafana picks up the change within 30 seconds.
+
+**Alert rules** (`monitoring/alerts.yml`): `ApiDown`, `ModelNotLoaded`, `ServingFallbackModel`, `HighErrorRate`, `SlowPredictions`, `HighApiMemory`. They show up on `http://localhost:9090/alerts`. No notification channel (Alertmanager) is configured yet, so nothing is sent automatically; the latency and memory thresholds are starting values to tune.
 
 ## Dataset
 

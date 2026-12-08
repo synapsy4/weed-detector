@@ -1,0 +1,67 @@
+groups:
+  - name: weed-detector
+    rules:
+      # The API process is unreachable (crashed, restarting, wrong network)
+      - alert: ApiDown
+        expr: up{job="weed-detector-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Weed detector API is down"
+          description: "Prometheus could not scrape api:8000 for over 1 minute."
+
+      # API is up but cannot serve predictions (/predict and /ready answer 503)
+      - alert: ModelNotLoaded
+        expr: weed_detector_model_loaded == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No model is loaded"
+          description: "The API is running but has no model; /predict returns 503. Check the registry aliases and credentials."
+
+      # Serving the safety net: production failed to load or was rolled back
+      - alert: ServingFallbackModel
+        expr: weed_detector_model_info{alias="fallback"} == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API is serving the fallback model"
+          description: "The production alias could not be loaded for 10 minutes. Check the API logs and the registry."
+
+      # More than 5% server errors, but only if there is real traffic
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(weed_detector_http_requests_total{status_code=~"5.."}[5m]))
+            / sum(rate(weed_detector_http_requests_total[5m])) > 0.05
+          and sum(rate(weed_detector_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5% of requests fail with 5xx"
+          description: "Server error ratio has been above 5% for 5 minutes."
+
+      # Slow predictions
+      - alert: SlowPredictions
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(weed_detector_http_request_duration_seconds_bucket{endpoint="/predict"}[5m]))) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 latency of /predict is above 1s"
+          description: "95% of predictions take longer than 1 second."
+
+      # Memory growth (classic sign of a leak)
+      - alert: HighApiMemory
+        expr: process_resident_memory_bytes{job="weed-detector-api"} > 1e9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API uses more than 1.0 GB of memory"
+          description: "Resident memory has been above 1.0 GB for 10 minutes."
