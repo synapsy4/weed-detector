@@ -78,11 +78,87 @@ services:
     networks:
       - app-network
     restart: unless-stopped
+  
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.58
+    # master + volume + filer + S3 gateway in one process
+    command: >
+      server -dir=/data -s3 -s3.port=8333
+      -s3.config=/etc/seaweedfs/s3.json
+      -master.volumeSizeLimitMB=1024
+    volumes:
+      - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+      - seaweedfs-data:/data
+    ports:
+      - "127.0.0.1:8333:8333" # S3 API for dvc push/pull from the host
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  s3-init:
+    # One-shot: wait for the S3 API, then create the buckets (idempotent)
+    image: amazon/aws-cli:2.44.3
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until aws --endpoint-url http://seaweedfs:8333 s3 ls >/dev/null 2>&1; do
+          echo "waiting for seaweedfs..."; sleep 2
+        done
+        for b in mlflow dvc; do
+          aws --endpoint-url http://seaweedfs:8333 s3api head-bucket --bucket "$$b" 2>/dev/null \
+            || aws --endpoint-url http://seaweedfs:8333 s3 mb "s3://$$b"
+        done
+        echo "buckets ready"
+    environment:
+      - AWS_ACCESS_KEY_ID=${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      - AWS_SECRET_ACCESS_KEY=${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+      - AWS_DEFAULT_REGION=us-east-1
+    depends_on:
+      - seaweedfs
+    networks:
+      - app-network
+    restart: "no"
+
+  mlflow:
+    build:
+      context: ./docker/mlflow
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --artifacts-destination s3://mlflow
+      --allowed-hosts mlflow:5000,localhost:5000,127.0.0.1:5000
+    environment:
+      - MLFLOW_S3_ENDPOINT_URL=http://seaweedfs:8333
+      - AWS_ACCESS_KEY_ID=${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      - AWS_SECRET_ACCESS_KEY=${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+      - AWS_DEFAULT_REGION=us-east-1
+    volumes:
+      - mlflow-data:/mlflow # runs, params, metrics, registry (SQLite)
+    ports:
+      - "127.0.0.1:5000:5000" # tracking + registry for training on the host
+    depends_on:
+      s3-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - app-network
+    restart: unless-stopped
 
 volumes:
   model-cache:
   prometheus-data:
   grafana-data:
+  seaweedfs-data:
+  mlflow-data:
 
 networks:
   app-network:

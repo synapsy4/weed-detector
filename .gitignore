@@ -47,5 +47,8 @@ coverage.xml
 docker/nginx/certs/nginx.crt
 docker/nginx/certs/nginx.key
 
+# SeaweedFS S3 credentials (template: docker/seaweedfs/s3.example.json)
+docker/seaweedfs/s3.json
+
 # Dev docs
 docs/
