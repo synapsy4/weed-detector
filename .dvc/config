@@ -1,4 +1,5 @@
 [core]
-    remote = origin
-['remote "origin"']
-    url = https://dagshub.com/synapsy4/weed-detector.dvc
+    remote = storage
+['remote "storage"']
+    url = s3://dvc
+    endpointurl = http://localhost:8333
