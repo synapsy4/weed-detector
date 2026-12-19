@@ -6,9 +6,8 @@ stages:
     deps:
     - path: configs/config.yaml
       hash: md5
-      md5: ecd5713f2d1e108f59dd911e5440dcd3
-      size: 455
-      isexec: true
+      md5: f285f66dabb4db251641b052d2b7aca8
+      size: 519
     - path: src/weed_detector/data/download.py
       hash: md5
       md5: 8ac676d599de51bc0db4438bca2352ce
@@ -25,9 +24,8 @@ stages:
     deps:
     - path: configs/config.yaml
       hash: md5
-      md5: ecd5713f2d1e108f59dd911e5440dcd3
-      size: 455
-      isexec: true
+      md5: f285f66dabb4db251641b052d2b7aca8
+      size: 519
     - path: data/raw
       hash: md5
       md5: b926ef7593061e2e385aee25b49421e2.dir
@@ -45,55 +43,69 @@ stages:
       size: 138
     - path: data/processed
       hash: md5
-      md5: c83e7ea882e00015c14e616b0611057e.dir
-      size: 82734681
-      nfiles: 2600
+      md5: 69d8c38dac8edf607412a0ee227d713b.dir
+      size: 83012298
+      nfiles: 2603
   train:
     cmd: python scripts/run.py --config config.yaml --config-root configs train
     deps:
     - path: configs/config.yaml
       hash: md5
-      md5: ecd5713f2d1e108f59dd911e5440dcd3
-      size: 455
-      isexec: true
+      md5: f285f66dabb4db251641b052d2b7aca8
+      size: 519
     - path: configs/yolo.yaml
       hash: md5
       md5: 2413758b131fd4572efad8ad0f94124a
       size: 138
     - path: data/processed
       hash: md5
-      md5: 9dec5d94f1f43a1074a00be3ab7a9005.dir
-      size: 82970018
-      nfiles: 2602
+      md5: 69d8c38dac8edf607412a0ee227d713b.dir
+      size: 83012298
+      nfiles: 2603
     - path: src/weed_detector/training/train.py
       hash: md5
-      md5: 6bb938a4197103ad1705086896b20124
-      size: 1883
+      md5: e1a1d105a31173fa75a53751e9705ca9
+      size: 3155
     outs:
-    - path: models/trained/modelv0/train
+    - path: models/trained/modelv1/train
       hash: md5
-      md5: 48b747c6f0e07be81126eb59c617686e.dir
-      size: 13902434
-      nfiles: 21
+      md5: d11be1d46811bf15c293e9a51ec345c9.dir
+      size: 13923624
+      nfiles: 23
   evaluate:
     cmd: python scripts/run.py --config config.yaml --config-root configs eval
     deps:
     - path: configs/config.yaml
       hash: md5
-      md5: ecd5713f2d1e108f59dd911e5440dcd3
-      size: 455
-      isexec: true
-    - path: models/trained/modelv0/train
+      md5: f285f66dabb4db251641b052d2b7aca8
+      size: 519
+    - path: models/trained/modelv1/train
       hash: md5
-      md5: 48b747c6f0e07be81126eb59c617686e.dir
-      size: 13902434
-      nfiles: 21
+      md5: d11be1d46811bf15c293e9a51ec345c9.dir
+      size: 13923624
+      nfiles: 23
     - path: src/weed_detector/training/evaluate.py
       hash: md5
-      md5: 0e393a30daad3f0321e3c298c5b9a373
-      size: 1704
+      md5: eeeca3ecd2145ce1147116525df3b60f
+      size: 3604
     outs:
-    - path: models/trained/modelv0/eval/metrics.json
+    - path: models/trained/modelv1/eval/metrics.json
       hash: md5
-      md5: a9915fb2f3c1b787b1e3efbf68721cb0
-      size: 211
+      md5: a31d95d0c7ddac918856112df7b1b145
+      size: 434
+  promote:
+    cmd: python scripts/run.py --config config.yaml --config-root configs 
+      promote
+    deps:
+    - path: configs/config.yaml
+      hash: md5
+      md5: f285f66dabb4db251641b052d2b7aca8
+      size: 519
+    - path: models/trained/modelv1/eval/metrics.json
+      hash: md5
+      md5: a31d95d0c7ddac918856112df7b1b145
+      size: 434
+    - path: src/weed_detector/training/promote.py
+      hash: md5
+      md5: f638196f184fe6d133ad455172e8b5a9
+      size: 9040
