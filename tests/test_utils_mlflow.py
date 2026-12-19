@@ -1,35 +1,9 @@
 """Unit tests for the MLflow logging helper."""
 
-import sys
-import types
 from pathlib import Path
 from typing import ClassVar
 
 from weed_detector.utils.mlflow import log_training_run
-
-
-def test_init_dagshub_tracking_calls_dagshub_init(monkeypatch):
-    """DagsHub should be initialized with the repo metadata before MLflow logging starts."""
-    calls = {}
-
-    fake_dagshub = types.SimpleNamespace(
-        init=lambda **kwargs: calls.setdefault("dagshub_init", kwargs)
-    )
-    monkeypatch.setitem(sys.modules, "dagshub", fake_dagshub)
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.get_dagshub_repo_url",
-        lambda: "https://dagshub.com/synapsy4/weed-detector",
-    )
-
-    from weed_detector.utils.mlflow import init_dagshub_tracking
-
-    init_dagshub_tracking()
-
-    assert calls["dagshub_init"] == {
-        "repo_owner": "synapsy4",
-        "repo_name": "weed-detector",
-        "mlflow": True,
-    }
 
 
 def test_log_training_run_logs_params_and_artifacts(monkeypatch, tmp_path):
@@ -77,9 +51,6 @@ def test_log_training_run_logs_params_and_artifacts(monkeypatch, tmp_path):
         calls["artifact_path"] = (path, artifact_path)
 
     monkeypatch.setattr(
-        "weed_detector.utils.mlflow.init_dagshub_tracking", lambda: None
-    )
-    monkeypatch.setattr(
         "weed_detector.utils.mlflow.load_project_env", lambda: Path(".env")
     )
     monkeypatch.setattr(
@@ -88,10 +59,6 @@ def test_log_training_run_logs_params_and_artifacts(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(
         "weed_detector.utils.mlflow.get_mlflow_experiment_name", lambda: "weed-detector"
-    )
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.get_dagshub_repo_url",
-        lambda: "https://dagshub.com/synapsy4/weed-detector",
     )
     monkeypatch.setattr(
         "weed_detector.utils.mlflow.mlflow.set_tracking_uri", fake_set_tracking_uri
@@ -162,9 +129,6 @@ def test_log_training_run_skips_non_finite_metrics(monkeypatch, tmp_path):
         calls["metrics"] = metrics
 
     monkeypatch.setattr(
-        "weed_detector.utils.mlflow.init_dagshub_tracking", lambda: False
-    )
-    monkeypatch.setattr(
         "weed_detector.utils.mlflow.load_project_env", lambda: Path(".env")
     )
     monkeypatch.setattr(
@@ -234,9 +198,6 @@ def test_log_training_run_normalizes_metric_names(monkeypatch, tmp_path):
         }
 
     monkeypatch.setattr(
-        "weed_detector.utils.mlflow.init_dagshub_tracking", lambda: False
-    )
-    monkeypatch.setattr(
         "weed_detector.utils.mlflow.load_project_env", lambda: Path(".env")
     )
     monkeypatch.setattr(
@@ -285,93 +246,9 @@ def test_log_training_run_normalizes_metric_names(monkeypatch, tmp_path):
     assert calls["metrics"]["fitness"] == 0.1634
 
 
-def test_log_training_run_keeps_mlflow_tracking_when_dagshub_init_fails(
-    monkeypatch, tmp_path
-):
-    """Direct MLflow tracking should still be configured even if repo auth is unavailable."""
-    calls = {}
-
-    class DummyRun:
-        class Info:
-            run_id = "run-456"
-
-        info = Info()
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, tb):
-            return False
-
-    def fake_set_tracking_uri(uri):
-        calls["tracking_uri"] = uri
-
-    def fake_set_experiment(name):
-        calls["experiment"] = name
-
-    def fake_start_run(run_name):
-        calls["run_name"] = run_name
-        return DummyRun()
-
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.init_dagshub_tracking", lambda: False
-    )
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.load_project_env", lambda: Path(".env")
-    )
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.get_mlflow_tracking_uri",
-        lambda: "https://example.com/mlflow",
-    )
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.get_mlflow_experiment_name", lambda: "weed-detector"
-    )
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.mlflow.set_tracking_uri", fake_set_tracking_uri
-    )
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.mlflow.set_experiment", fake_set_experiment
-    )
-    monkeypatch.setattr("weed_detector.utils.mlflow.mlflow.start_run", fake_start_run)
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.mlflow.set_tags",
-        lambda tags: calls.setdefault("tags", tags),
-    )
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.mlflow.log_params",
-        lambda params: calls.setdefault("params", params),
-    )
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.mlflow.log_metrics",
-        lambda metrics: calls.setdefault("metrics", metrics),
-    )
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.mlflow.log_artifact", lambda *args, **kwargs: None
-    )
-
-    log_training_run(
-        config={
-            "model": {
-                "model_name": "modelv2",
-                "imgsz": 512,
-                "pretrained_weights": "yolov8n.pt",
-            },
-            "train": {"epochs": 2, "batch_size": 16, "resume_blocking": False},
-        },
-        model_out_dir=tmp_path,
-        metrics=None,
-    )
-
-    assert calls["tracking_uri"] == "https://example.com/mlflow"
-    assert calls["experiment"] == "weed-detector"
-
-
 def test_log_training_run_handles_missing_config_gracefully(monkeypatch):
     """The helper should not raise if MLflow fails to initialize; it should log a warning instead."""
     monkeypatch.setattr(
-        "weed_detector.utils.mlflow.init_dagshub_tracking", lambda: None
-    )
-    monkeypatch.setattr(
         "weed_detector.utils.mlflow.load_project_env", lambda: Path(".env")
     )
     monkeypatch.setattr(
@@ -380,10 +257,6 @@ def test_log_training_run_handles_missing_config_gracefully(monkeypatch):
     )
     monkeypatch.setattr(
         "weed_detector.utils.mlflow.get_mlflow_experiment_name", lambda: "weed-detector"
-    )
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.get_dagshub_repo_url",
-        lambda: "https://dagshub.com/synapsy4/weed-detector",
     )
 
     def boom(*args, **kwargs):
@@ -457,9 +330,6 @@ def test_log_training_run_returns_run_id_and_tags_continuation(monkeypatch, tmp_
             return False
 
     monkeypatch.setattr(
-        "weed_detector.utils.mlflow.init_dagshub_tracking", lambda: None
-    )
-    monkeypatch.setattr(
         "weed_detector.utils.mlflow.get_data_version", lambda: "hash.dir"
     )
     monkeypatch.setattr(
@@ -494,10 +364,11 @@ def test_log_training_run_returns_run_id_and_tags_continuation(monkeypatch, tmp_
 
 def test_log_training_run_returns_none_on_failure(monkeypatch, tmp_path):
     """A failing MLflow backend must not break training and yields no run id."""
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.init_dagshub_tracking",
-        lambda: (_ for _ in ()).throw(RuntimeError("boom")),
-    )
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("weed_detector.utils.mlflow.mlflow.set_tracking_uri", boom)
 
     assert log_training_run(config={}, model_out_dir=tmp_path, metrics=None) is None
 
@@ -515,9 +386,6 @@ def test_log_eval_metrics_prefixes_metrics_and_reuses_run(monkeypatch):
         def __exit__(self, exc_type, exc, tb):
             return False
 
-    monkeypatch.setattr(
-        "weed_detector.utils.mlflow.init_dagshub_tracking", lambda: None
-    )
     monkeypatch.setattr(
         "weed_detector.utils.mlflow.get_data_version", lambda: "hash.dir"
     )
@@ -566,7 +434,7 @@ def test_get_model_version_by_alias_returns_none_when_alias_missing():
         get_model_version_by_alias(Client(RESOURCE_DOES_NOT_EXIST), "m", "production")
         is None
     )
-    # DagsHub reports an unset alias as INVALID_PARAMETER_VALUE
+    # MLflow reports an unset alias as INVALID_PARAMETER_VALUE
     assert (
         get_model_version_by_alias(Client(INVALID_PARAMETER_VALUE), "m", "production")
         is None

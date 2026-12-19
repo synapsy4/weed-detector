@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import importlib
 import math
-import os
 import re
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlparse
 
 import mlflow
 import yaml
@@ -19,8 +16,6 @@ from mlflow.exceptions import MlflowException
 
 from weed_detector.utils.env import (
     PROJECT_ROOT,
-    get_dagshub_repo_url,
-    get_env,
     get_mlflow_experiment_name,
     get_mlflow_tracking_uri,
     load_project_env,
@@ -58,48 +53,6 @@ def _sanitize_mlflow_metrics(results_dict: dict) -> dict[str, float]:
 
         sanitized[metric_name] = metric_value
     return sanitized
-
-
-def init_dagshub_tracking(interactive: bool = True) -> bool:
-    """
-    Initialize DagsHub-backed MLflow tracking when repo auth is available.
-
-    With ``interactive=False`` (servers, containers) DagsHub is only initialized if
-    a token is set in ``DAGSHUB_USER_TOKEN``; otherwise dagshub.init would wait
-    for a browser-based OAuth login that can never complete.
-    """
-    if not interactive and not os.getenv("DAGSHUB_USER_TOKEN"):
-        logger.info(
-            "No DAGSHUB_USER_TOKEN set; skipping dagshub.init and using the MLflow "
-            "tracking settings from the environment."
-        )
-        return False
-
-    try:
-        dagshub = importlib.import_module("dagshub")
-    except ImportError:
-        logger.debug("dagshub package not installed; skipping DagsHub MLflow init.")
-        return False
-
-    repo_url = get_dagshub_repo_url()
-    parsed = urlparse(repo_url)
-    path = parsed.path.strip("/")
-    if "/" not in path:
-        logger.warning("Invalid DagsHub repo URL '%s'; skipping repo init.", repo_url)
-        return False
-
-    repo_owner, repo_name = path.split("/", 1)
-    try:
-        dagshub.init(repo_owner=repo_owner, repo_name=repo_name, mlflow=True)
-    except Exception:
-        logger.warning(
-            "DagsHub repo init failed; continuing with direct MLflow tracking settings.",
-            exc_info=True,
-        )
-        return False
-
-    logger.info("Initialized DagsHub MLflow tracking for %s/%s", repo_owner, repo_name)
-    return True
 
 
 def get_data_version(lock_path: Path | None = None) -> str | None:
@@ -150,7 +103,6 @@ def log_training_run(
     """
     try:
         load_project_env()
-        init_dagshub_tracking()
         mlflow.set_tracking_uri(get_mlflow_tracking_uri())
         mlflow.set_experiment(get_mlflow_experiment_name())
 
@@ -161,7 +113,6 @@ def log_training_run(
                 "project": "weed-detector",
                 "framework": "ultralytics-yolov8",
                 "model_name": config["model"]["model_name"],
-                "dagshub_repo": get_dagshub_repo_url(),
             }
             data_version = get_data_version()
             if data_version:
@@ -200,8 +151,8 @@ def log_training_run(
             return str(run.info.run_id)
     except Exception:
         logger.warning(
-            "MLflow logging failed; continuing without tracking. "
-            "Set MLFLOW_TRACKING_URI and DAGSHUB_TOKEN to enable DagsHub experiment tracking.",
+            "MLflow logging failed; continuing without tracking. Check MLFLOW_TRACKING_URI "
+            "and that the mlflow service is running.",
             exc_info=True,
         )
     return None
@@ -211,7 +162,6 @@ def log_eval_metrics(run_id: str, eval_metrics: dict[str, float]) -> bool:
     """Log test-split evaluation metrics (prefixed ``test_``) to an existing run."""
     try:
         load_project_env()
-        init_dagshub_tracking()
         mlflow.set_tracking_uri(get_mlflow_tracking_uri())
 
         with mlflow.start_run(run_id=run_id):
@@ -254,21 +204,17 @@ def get_git_commit() -> str | None:
     return result.stdout.strip() or None
 
 
-def get_registry_client(interactive: bool = True) -> MlflowClient:
-    """Set up DagsHub/MLflow tracking and return a client for the model registry."""
+def get_registry_client() -> MlflowClient:
+    """Set up MLflow tracking and return a client for the model registry."""
     load_project_env()
-    dagshub_token = get_env("DAGSHUB_TOKEN")
-    if dagshub_token:
-        # dagshub reads its token from DAGSHUB_USER_TOKEN
-        os.environ.setdefault("DAGSHUB_USER_TOKEN", dagshub_token)
-    init_dagshub_tracking(interactive=interactive)
     tracking_uri = get_mlflow_tracking_uri()
     mlflow.set_tracking_uri(tracking_uri)
     return MlflowClient(tracking_uri=tracking_uri, registry_uri=tracking_uri)
 
 
-# Error codes meaning "this alias/model does not exist". The reference MLflow server
-# answers RESOURCE_DOES_NOT_EXIST, DagsHub answers INVALID_PARAMETER_VALUE.
+# Error codes meaning "this alias/model does not exist": MLflow reports an unknown
+# registered model as RESOURCE_DOES_NOT_EXIST and an unset alias as
+# INVALID_PARAMETER_VALUE.
 _MISSING_ALIAS_ERROR_CODES = {"RESOURCE_DOES_NOT_EXIST", "INVALID_PARAMETER_VALUE"}
 
 

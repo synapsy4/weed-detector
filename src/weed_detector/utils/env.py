@@ -1,4 +1,4 @@
-"""Environment helpers for local development and DagsHub-backed MLflow/DVC setup."""
+"""Environment helpers: project .env loading and MLflow settings."""
 
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
-DEFAULT_DAGSHUB_REPO_URL = "https://dagshub.com/synapsy4/weed-detector"
+DEFAULT_MLFLOW_TRACKING_URI = (
+    "http://localhost:5000"  # mlflow service from docker-compose
+)
 
 
 def load_project_env(env_file: str | Path | None = None) -> Path:
@@ -28,18 +30,12 @@ def get_env(name: str, default: str | None = None) -> str | None:
     return os.getenv(name, default)
 
 
-def get_dagshub_repo_url() -> str:
-    """Return the canonical DagsHub repository URL for this project."""
-    repo_url = get_env("DAGSHUB_REPO_URL", DEFAULT_DAGSHUB_REPO_URL)
-    return str(repo_url).rstrip("/")
-
-
 def get_mlflow_tracking_uri() -> str:
-    """Resolve the MLflow tracking URI, defaulting to the DagsHub repo endpoint."""
+    """Resolve the MLflow tracking URI, defaulting to the local MLflow server."""
     tracking_uri = get_env("MLFLOW_TRACKING_URI")
     if tracking_uri:
         return tracking_uri
-    return f"{get_dagshub_repo_url()}.mlflow"
+    return DEFAULT_MLFLOW_TRACKING_URI
 
 
 def get_mlflow_experiment_name() -> str:

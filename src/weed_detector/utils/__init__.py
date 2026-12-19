@@ -4,7 +4,6 @@ and path resolution.
 """
 
 from weed_detector.utils.env import (
-    get_dagshub_repo_url,
     get_env,
     get_mlflow_experiment_name,
     get_mlflow_tracking_uri,
@@ -39,7 +38,6 @@ __all__ = [
     "PRODUCTION_ALIAS",
     "build_train_kwargs",
     "download_model_weights",
-    "get_dagshub_repo_url",
     "get_data_version",
     "get_device",
     "get_env",

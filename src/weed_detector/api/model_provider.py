@@ -60,7 +60,7 @@ class Candidate:
 
 
 def _default_client() -> MlflowClient:
-    return get_registry_client(interactive=False)
+    return get_registry_client()
 
 
 class ModelProvider:

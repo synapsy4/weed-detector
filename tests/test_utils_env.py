@@ -1,9 +1,8 @@
-"""Unit tests for the DagsHub and MLflow environment helpers."""
+"""Unit tests for the environment and MLflow settings helpers."""
 
 from pathlib import Path
 
 from weed_detector.utils.env import (
-    get_dagshub_repo_url,
     get_mlflow_experiment_name,
     get_mlflow_tracking_uri,
     load_project_env,
@@ -16,14 +15,14 @@ def test_load_project_env_uses_repo_root():
     assert load_project_env().resolve() == expected
 
 
-def test_get_dagshub_repo_url_default(monkeypatch):
-    """The default repo URL should point at the project’s DagsHub repository."""
-    monkeypatch.delenv("DAGSHUB_REPO_URL", raising=False)
-    assert get_dagshub_repo_url() == "https://dagshub.com/synapsy4/weed-detector"
+def test_get_mlflow_tracking_uri_defaults_to_local_server(monkeypatch):
+    """Without configuration the local MLflow server from docker-compose is used."""
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    assert get_mlflow_tracking_uri() == "http://localhost:5000"
 
 
 def test_get_mlflow_tracking_uri_uses_override(monkeypatch):
-    """A configured tracking URI should take precedence over the default DagsHub endpoint."""
+    """A configured tracking URI should take precedence over the default."""
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://example.com/mlflow")
     assert get_mlflow_tracking_uri() == "https://example.com/mlflow"
 
