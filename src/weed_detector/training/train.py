@@ -17,8 +17,8 @@ from weed_detector.utils import (
     get_pretrained_weights_path,
     get_weights_path,
     load_run_id,
-    log_training_run,
     save_run_id,
+    training_run,
 )
 
 logger = get_logger(__name__)
@@ -91,18 +91,13 @@ def train(config: dict) -> DetMetrics | None:
     # Load model
     model = load_model(weights_path)
 
-    # Run training
-    logger.info("Training started")
-    metrics = model.train(**kwargs)
-    logger.info("Training completed")
+    # Ultralytics' MLflow callback logs epochs, plots and weights into this run
+    with training_run(config, continued_from=previous_run_id) as run_id:
+        logger.info("Training started")
+        metrics = model.train(**kwargs)
+        logger.info("Training completed")
 
-    run_id = log_training_run(
-        config=config,
-        model_out_dir=model_out_dir,
-        metrics=metrics,
-        continued_from=previous_run_id,
-    )
-    # Remember the run so eval can log to it (removes a stale id if logging failed)
+    # Remember the run so eval can log to it (removes a stale id if tracking failed)
     save_run_id(model_out_dir, run_id)
 
     return metrics

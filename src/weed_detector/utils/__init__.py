@@ -21,10 +21,10 @@ from weed_detector.utils.mlflow import (
     get_registry_client,
     load_run_id,
     log_eval_metrics,
-    log_training_run,
     register_model_version,
     save_run_id,
     set_model_alias,
+    training_run,
 )
 from weed_detector.utils.paths import (
     get_model_out_dir,
@@ -55,10 +55,10 @@ __all__ = [
     "load_project_env",
     "load_run_id",
     "log_eval_metrics",
-    "log_training_run",
     "register_model_version",
     "save_run_id",
     "set_model_alias",
     "setup_logger",
+    "training_run",
     "write_yolo_yaml",
 ]

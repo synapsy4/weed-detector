@@ -12,6 +12,7 @@ from weed_detector.training.promote import PromotionError
 from weed_detector.utils import (
     get_logger,
     get_weights_path,
+    load_project_env,
     setup_logger,
     write_yolo_yaml,
 )
@@ -165,6 +166,7 @@ def predict_command(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     """Run the configured CLI action."""
+    load_project_env()
     parser = build_parser()
     args = parser.parse_args(argv)
     logger.info("Manual run starting")

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import math
-import re
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,29 +30,6 @@ FALLBACK_ALIAS = "fallback"
 WEIGHTS_ARTIFACT = "weights/best.pt"
 DATA_STAGE = "preprocess"
 DATA_OUT_PATH = "data/processed"
-
-
-def _sanitize_mlflow_metrics(results_dict: dict) -> dict[str, float]:
-    """Normalize metric names and values to the subset MLflow accepts."""
-    sanitized: dict[str, float] = {}
-    for key, value in results_dict.items():
-        if value is None or isinstance(value, bool):
-            continue
-        try:
-            metric_value = float(value)
-        except (TypeError, ValueError):
-            continue
-        if not math.isfinite(metric_value):
-            continue
-
-        metric_name = str(key).strip()
-        metric_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", metric_name)
-        metric_name = re.sub(r"_+", "_", metric_name).strip("_.-")
-        if not metric_name:
-            continue
-
-        sanitized[metric_name] = metric_value
-    return sanitized
 
 
 def get_data_version(lock_path: Path | None = None) -> str | None:
@@ -89,73 +66,75 @@ def load_run_id(model_out_dir: Path) -> str | None:
     return run_id_path.read_text(encoding="utf-8").strip() or None
 
 
-def log_training_run(
-    config: dict,
-    model_out_dir: Path,
-    metrics: object | None,
-    continued_from: str | None = None,
-) -> str | None:
+@contextmanager
+def training_run(
+    config: dict, continued_from: str | None = None
+) -> Iterator[str | None]:
     """
-    Log a training run to the configured MLflow tracking backend.
+    Open the MLflow run for one training and yield its id (None without MLflow).
 
-    Returns the MLflow run id, or None if logging failed. ``continued_from`` is the
-    run id of the previous training run when a finished model is trained further.
+    Ultralytics' MLflow callback finds the active run and logs into it: trainer
+    args, per-epoch metrics, plots and the weights directory (weights/best.pt).
+    This adds what Ultralytics does not know: project tags and params.
+    ``continued_from`` is the previous run id when a finished model is trained further.
     """
+    model_name = config["model"]["model_name"]
+    run_id: str | None = None
     try:
-        load_project_env()
         mlflow.set_tracking_uri(get_mlflow_tracking_uri())
         mlflow.set_experiment(get_mlflow_experiment_name())
+        run = mlflow.start_run(
+            run_name=f"{model_name}-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}"
+        )
+        run_id = str(run.info.run_id)
 
-        with mlflow.start_run(
-            run_name=f"{config['model']['model_name']}-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}"
-        ) as run:
-            tags = {
-                "project": "weed-detector",
-                "framework": "ultralytics-yolov8",
-                "model_name": config["model"]["model_name"],
-            }
-            data_version = get_data_version()
-            if data_version:
-                tags["data_version"] = data_version
-            if continued_from:
-                tags["continued_from"] = continued_from
-            mlflow.set_tags(tags)
+        tags = {
+            "project": "weed-detector",
+            "framework": "ultralytics-yolov8",
+            "model_name": model_name,
+        }
+        data_version = get_data_version()
+        if data_version:
+            tags["data_version"] = data_version
+        if continued_from:
+            tags["continued_from"] = continued_from
+        mlflow.set_tags(tags)
 
-            params = {
-                "seed": config.get("seed"),
-                "epochs": config["train"].get("epochs"),
-                "batch_size": config["train"].get("batch_size"),
-                "imgsz": config["model"].get("imgsz"),
-                "model_name": config["model"].get("model_name"),
-                "pretrained_weights": config["model"].get("pretrained_weights"),
-                "resume_blocking": config["train"].get("resume_blocking"),
-            }
-            mlflow.log_params(
-                {key: value for key, value in params.items() if value is not None}
-            )
-
-            results_dict = getattr(metrics, "results_dict", None)
-            if isinstance(results_dict, dict):
-                mlflow.log_metrics(_sanitize_mlflow_metrics(results_dict))
-
-            for checkpoint_name in ["last.pt", "best.pt"]:
-                checkpoint_path = model_out_dir / "weights" / checkpoint_name
-                if checkpoint_path.exists():
-                    mlflow.log_artifact(str(checkpoint_path), artifact_path="weights")
-
-            logger.info(
-                "MLflow run %s logged to tracking URI '%s'",
-                run.info.run_id,
-                get_mlflow_tracking_uri(),
-            )
-            return str(run.info.run_id)
+        params = {
+            "model_name": model_name,
+            "pretrained_weights": config["model"].get("pretrained_weights"),
+            "resume_blocking": config["train"].get("resume_blocking"),
+        }
+        mlflow.log_params({k: v for k, v in params.items() if v is not None})
+        logger.info(
+            "Training is tracked in MLflow run %s at '%s'",
+            run_id,
+            mlflow.get_tracking_uri(),
+        )
     except Exception:
         logger.warning(
-            "MLflow logging failed; continuing without tracking. Check MLFLOW_TRACKING_URI "
-            "and that the mlflow service is running.",
+            "MLflow tracking unavailable; training continues without it. Check "
+            "MLFLOW_TRACKING_URI and that the mlflow service is running.",
             exc_info=True,
         )
-    return None
+        with suppress(Exception):
+            if mlflow.active_run() is not None:
+                mlflow.end_run(status="FAILED")
+        run_id = None
+
+    if run_id is None:
+        yield None
+        return
+
+    status = "FINISHED"
+    try:
+        yield run_id
+    except BaseException:
+        status = "FAILED"  # a crashed training shows up as failed in the UI
+        raise
+    finally:
+        with suppress(Exception):
+            mlflow.end_run(status=status)
 
 
 def log_eval_metrics(run_id: str, eval_metrics: dict[str, float]) -> bool:

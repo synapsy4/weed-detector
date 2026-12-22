@@ -2,6 +2,7 @@
 Unit tests for the training module.
 """
 
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from weed_detector.training.train import train
@@ -17,6 +18,15 @@ def _continue_config(tmp_path):
         "model": {"model_name": "test_model", "imgsz": 512},
         "seed": 99,
     }
+
+
+def _fake_training_run(run_id, calls):
+    @contextmanager
+    def fake(config, continued_from=None):
+        calls["continued_from"] = continued_from
+        yield run_id
+
+    return fake
 
 
 def _write_last_pt(tmp_path):
@@ -125,21 +135,23 @@ def test_train_stores_run_id_and_links_previous_run(tmp_path):
     _write_last_pt(tmp_path)
     out_dir = tmp_path / "test_model" / "train"
     (out_dir / "mlflow_run_id.txt").write_text("run-old")
+    calls = {}
 
     with (
         patch("weed_detector.training.train.load_model", return_value=MagicMock()),
         patch(
-            "weed_detector.training.train.log_training_run", return_value="run-new"
-        ) as mock_log,
+            "weed_detector.training.train.training_run",
+            _fake_training_run("run-new", calls),
+        ),
     ):
         train(config=config)
 
-    assert mock_log.call_args.kwargs["continued_from"] == "run-old"
+    assert calls["continued_from"] == "run-old"
     assert (out_dir / "mlflow_run_id.txt").read_text() == "run-new"
 
 
 def test_train_removes_stale_run_id_when_logging_fails(tmp_path):
-    """If MLflow logging fails, eval must not log to an outdated run."""
+    """If MLflow tracking fails, eval must not log to an outdated run."""
     config = _continue_config(tmp_path)
     _write_last_pt(tmp_path)
     out_dir = tmp_path / "test_model" / "train"
@@ -147,7 +159,10 @@ def test_train_removes_stale_run_id_when_logging_fails(tmp_path):
 
     with (
         patch("weed_detector.training.train.load_model", return_value=MagicMock()),
-        patch("weed_detector.training.train.log_training_run", return_value=None),
+        patch(
+            "weed_detector.training.train.training_run",
+            _fake_training_run(None, {}),
+        ),
     ):
         train(config=config)
 
