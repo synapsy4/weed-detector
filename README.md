@@ -4,7 +4,7 @@ YOLO-based crop-vs-weed detection service for training, evaluating, and serving 
 
 ## Overview
 
-This project trains a YOLOv8-based model to detect weeds and crops in plant imagery and exposes the trained model through a FastAPI service. It is designed for local experimentation and reproducible training runs, with dataset versioning and experiment tracking backed by DVC and MLflow through DagsHub.
+This project trains a YOLOv8-based model to detect weeds and crops in plant imagery and exposes the trained model through a FastAPI service. It is designed for local experimentation and reproducible training runs, with dataset versioning and experiment tracking backed by DVC and a self-hosted MLflow server. Both store their files in SeaweedFS, an S3-compatible object store that runs in the same Docker Compose stack.
 
 The repository combines:
 
@@ -37,7 +37,9 @@ weed-detector/
 ├── docker/
 │   ├── Dockerfile.api
 │   ├── Dockerfile.nginx
-│   └── nginx/
+│   ├── mlflow/          # MLflow server image
+│   ├── nginx/
+│   └── seaweedfs/       # S3 credentials (s3.json, from s3.example.json)
 ├── docs/
 │   ├── API.md
 │   └── DEVELOPMENT_PLAN.md
@@ -72,7 +74,7 @@ weed-detector/
 - Python 3.12
 - [uv](https://github.com/astral-sh/uv)
 - Git
-- A DagsHub account and repository for the MLflow/DVC integration
+- Docker with Docker Compose (MLflow, SeaweedFS, the API and monitoring run as containers)
 - Kaggle access for downloading the dataset used by the training pipeline
 
 ## Local setup
@@ -97,34 +99,46 @@ source .venv/bin/activate
 cp .env.example .env
 ```
 
-4. Fill in the values in `.env` with your project-specific settings:
+4. Fill in the secrets in `.env` (the defaults work for everything else):
 
 ```text
-DAGSHUB_REPO_URL=https://dagshub.com/<owner>/<repo>
-DAGSHUB_TOKEN=<your_dagshub_token>
-MLFLOW_TRACKING_URI=https://dagshub.com/<owner>/<repo>.mlflow
-MLFLOW_TRACKING_TOKEN=<your_dagshub_token>
-MLFLOW_EXPERIMENT_NAME=weed-detector
-DVC_REMOTE_URL=https://dagshub.com/<owner>/<repo>.dvc
+S3_SECRET_KEY=<openssl rand -hex 24>
+GRAFANA_ADMIN_PASSWORD=<a strong password>
 ```
 
-The values above are required for the DVC remote and the MLflow tracking backend used by the project.
+5. Create the SeaweedFS credentials file with the same access and secret key as in `.env` (the file is git-ignored)
+
+```bash
+cp docker/seaweedfs/s3.example.json docker/seaweedfs/s3.json
+```
+
+6. Start the stack. This creates the S3 buckets `mlflow` and `dvc` and starts the MLflow server on `http://localhost:5000`
+
+```bash
+docker compose up -d --build
+```
+
+7. Give DVC the S3 credentials (stored in the git-ignored `.dvc/config.local`) and pull the tracked data
+
+```bash
+uv run dvc remote modify --local storage access_key_id <S3_ACCESS_KEY>
+uv run dvc remote modify --local storage secret_access_key <S3_SECRET_KEY>
+uv run dvc pull
+```
 
 ## DVC and MLflow setup
 
-This repository is configured to store data and model artifacts in DVC and to send training metadata to MLflow on DagsHub.
+Training runs on the host and talks to the containers through ports bound to `127.0.0.1`:
 
-### One-time DVC remote configuration
+| Component | Address | Stores |
+|-----------|---------|--------|
+| MLflow server | `http://localhost:5000` | Runs, params, metrics and the model registry (SQLite in the `mlflow-data` volume) |
+| SeaweedFS bucket `mlflow` | via the MLflow server | MLflow artifacts such as weights; clients upload and download through the MLflow server |
+| SeaweedFS bucket `dvc` | `http://localhost:8333` (S3 API) | DVC remote `storage` (data and pipeline outputs) |
 
-```bash
-uv run dvc remote default origin
-```
+Both buckets live in the `seaweedfs-data` volume. `MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD/UPLOAD=false` in `.env` is required: otherwise MLflow 3 hands out presigned `http://seaweedfs:8333` URLs for large files, and that host name only resolves inside Docker.
 
-If the remote is not yet registered, configure it once with:
-
-```bash
-uv run dvc remote add origin "$DVC_REMOTE_URL"
-```
+Training opens the MLflow run itself (`training_run` in `utils/mlflow`.py); Ultralytics' built-in MLflow callback detects the active run and logs trainer args, per-epoch metrics, plots and the weights into it.
 
 ### Training workflow with tracking enabled
 
@@ -227,7 +241,7 @@ registry:
 
 The project includes a FastAPI service for inference. It loads its model from the MLflow model registry: the version with the alias `production`, or, if that cannot be loaded, the one with the alias `fallback`. Downloaded versions are cached on disk, so a restart while the registry is unreachable still serves the last-known-good model. There is deliberately **no pretrained fallback**: without a registered model the API starts anyway, but `/ready` and `/predict` answer `503` until a model can be loaded. It keeps retrying in the background and picks up newly promoted versions automatically.
 
-Start the API locally (registry access needs `DAGSHUB_USER_TOKEN` or `DAGSHUB_TOKEN` and `MLFLOW_TRACKING_URI` in `.env`):
+Start the API locally (it reads the registry at `MLFLOW_TRACKING_URI`, so the `mlflow` container must be running):
 
 ```bash
 uv run uvicorn weed_detector.api.main:app --host 0.0.0.0 --port 8000
@@ -254,11 +268,12 @@ Runtime settings (environment variables):
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `DAGSHUB_USER_TOKEN` / `DAGSHUB_TOKEN` | - | Token for reading the registry |
+| `MLFLOW_TRACKING_URI` | `http://localhost:5000` | Registry URL; the api container uses `http://mlflow:5000` |
 | `MODEL_CACHE_DIR` | `~/.cache/weed-detector/models` (`/var/cache/weed-detector/models` in Docker) | Cache of downloaded model versions |
 | `MODEL_REFRESH_SECONDS` | `300` | Registry check interval while `production` is served |
 | `MODEL_RETRY_SECONDS` | `30` | Check interval while no model or only `fallback` is served |
 | `ADMIN_TOKEN` | empty (disabled) | Enables `/admin/reload` |
+| `MLFLOW_HTTP_REQUEST_MAX_RETRIES` / `_BACKOFF_FACTOR` / `_TIMEOUT` | `7` / `2` / `120` (`2` / `1` / `10` in compose) | MLflow client retries; kept short in compose so a registry outage falls back to the cached model within seconds |
 
 ## Docker and local deployment
 
@@ -268,12 +283,16 @@ The project includes Docker and nginx configuration for a local deployment stack
 docker compose up --build
 ```
 
-This starts the API and the reverse proxy. The API container reads its registry credentials from `.env` at runtime (never baked into the image) and keeps downloaded models in the `model-cache` volume. Its healthcheck uses `/ready`. The default local routes are:
+| Service | Address | Purpose |
+|---------|---------|---------|
+| `nginx` | `http://localhost:8080`, `https://localhost:8443` | Reverse proxy in front of the API |
+| `api` | internal `api:8000` | Prediction API; keeps downloaded models in the `model-cache` volume, healthcheck on `/ready` |
+| `mlflow` | `http://localhost:5000` | Tracking server and model registry (UI in the browser) |
+| `seaweedfs` | `http://localhost:8333` | S3 storage for MLflow artifacts and the DVC remote |
+| `s3-init` | - | One-shot container that creates the buckets, then exits |
+| `prometheus`, `grafana` | see [Monitoring](#monitoring) | Metrics and dashboard |
 
-- `http://localhost:8080/health`
-- `https://localhost:8443/health`
-
-The same `docker compose up` also starts Prometheus and Grafana, see [Monitoring](#monitoring).
+Host ports other than nginx are bound to `127.0.0.1`. Settings come from `.env` at runtime and are never baked into the images. nginx resolves `api` through Docker's DNS for every request, so rebuilding only the API (`docker compose up -d --build api`) does not require an nginx restart.
 
 ## Monitoring
 
@@ -323,7 +342,7 @@ uv run pre-commit install
 ## Notes
 
 - Training outputs and large assets are intentionally kept out of Git and handled through DVC; promoted models additionally live in the MLflow model registry.
-- MLflow logs training parameters, metrics (including the test-split metrics from `eval`), and artifacts to the configured DagsHub experiment.
+- MLflow logs training parameters, metrics (including the test-split metrics from `eval`), and artifacts to the experiment `MLFLOW_EXPERIMENT_NAME` on the self-hosted server.
 - The repo is structured so that the training script stays focused on training orchestration, while DVC and MLflow integration is handled in dedicated utility modules.
 
 
